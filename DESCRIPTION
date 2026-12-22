@@ -1,0 +1,10 @@
+Package: macrozm
+Version: 1.0.0
+Title: MacroZM: Bank of Zambia and Zambia Statistics Agency data
+Description: Reads the statistics of www.boz.zm and www.zamstats.gov.zm (fortnightly statistics, exchange rates, inflation, interest rates, balance of payments, GDP, trade, copper) into clean time-series tables. The Java version of the Scilab toolbox macrozm.
+Author: NJava project
+NJava: >= 2.0.0
+Depends: 
+Suggests: 
+Main: njava.macrozm.MacroZM
+URL: https://github.com/FredMukonda/njava-macrozm

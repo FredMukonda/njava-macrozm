@@ -1,0 +1,9 @@
+  (MacroZM: Bank of Zambia and ZamStats data, package njava.macrozm; files kept in ~/.njava/macrozm)
+    MacroZM.categories()  MzmFiles rel = MacroZM.releases("Balance of Payment");  rel.download(1)  MacroZM.search("interest rates")
+    MacroZM.highlights()  MzmTable r = MacroZM.avgrates();  MacroZM.avgrates("all")  MacroZM.fortnightly()  (sheet names)
+    MzmTable fx = MacroZM.fortnightly("K-USD Exchange Rates");  MacroZM.fortnightly("Inflation")  MacroZM.fortnightly("T-bill")
+    MzmTable bop = MacroZM.get("Balance of Payment", "", "BPM6 Analytical Quarterly");  MacroZM.table(file, "sheet")
+    MacroZM.zamstats()  MzmTable q = MacroZM.zamstats("qgdp", "constant");  MacroZM.zamstats("trade")  MacroZM.zsfiles("gdp")
+    fx.show("mid-rate")  fx.show(1, 3)  fx.showAll("USD")  fx.plot("mid-rate")  fx.range("2025-01", "").plot()
+    fx.series("mid").last()  fx.monthly()  fx.quarterly()  cpi.pctChange(12)  MzmTable.merge(a, b)  fx.table()  fx.toCsv("fx.csv")
+    Scilab names work too: mzm_fortnightly("Inflation"), mzm_show(t, "Total"), mzm_plot(t, "USD") ...   see macrozm_boz.jsh, macrozm_zamstats.jsh
