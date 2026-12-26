@@ -29,6 +29,9 @@ years, or a year x month grid), series names are built from the header cells (me
 as "Services: credit - Travel"), and newest-first tables are turned round. Downloaded files are kept in
 ~/.njava/macrozm. Needs no Excel: the .xlsx reader is pure Java.
 
+When the ZamStats website is down, `MacroZM.zamstats(...)` says so and uses the newest copy saved in ~/.njava/macrozm. If there is
+none, it says where to put a workbook of your own.
+
 ```java
 MacroZM.categories();                                    // what BoZ publishes
 MzmFiles rel = MacroZM.releases("Balance of Payment");  // files of one category, newest first

@@ -80,7 +80,7 @@ public final class MacroZM {
     /** Bank of Zambia web address (default https://www.boz.zm). */
     public static void baseUrl(String url) { baseUrl = url.replaceAll("/+$", ""); }
     /** For tests: answer downloads from a function (url -> bytes) instead of the internet; null to switch back. */
-    public static void downloader(Function<String, byte[]> f) { downloader = f; }
+    public static void downloader(Function<String, byte[]> f) { downloader = f; zsDown = null; }
 
     // ------------------------------------------------------------------ Bank of Zambia: categories and releases
 
@@ -508,18 +508,59 @@ public final class MacroZM {
         return null;
     }
 
+    private static SiteException zsDown;       // the last failure of the ZamStats website, remembered for two minutes
+    private static long zsDownAt;
+
     private static String[] zsFile(String what) {
         String[] sc = shortcut(what);
         String pat = sc == null ? what : sc[1];
-        List<MzmFiles.File> fl = zsList();
+        List<MzmFiles.File> fl;
+        if (zsDown != null && System.nanoTime() - zsDownAt < 120_000_000_000L && !zsMatch(savedList(), pat).isEmpty())
+            return zsSaved(what, pat, zsDown);                       // it was down a moment ago: do not wait for it again
+        try { fl = zsList(); zsDown = null; }
+        catch (SiteException e) { zsDown = e; zsDownAt = System.nanoTime(); return zsSaved(what, pat, e); }
         MzmFiles.File hit = null;
         for (MzmFiles.File f : zsMatch(fl, pat)) { hit = f; break; }       // the list is newest first
         if (hit == null)
             throw new IllegalArgumentException("MacroZM.zamstats: no ZamStats spreadsheet matches \"" + what
                     + "\". Run MacroZM.zamstats() for shortcuts or MacroZM.zsfiles() for all files.");
-        String path = download(hit.url(), false);
+        String path;
+        try { path = download(hit.url(), false); }
+        catch (SiteException e) { return zsSaved(what, pat, e); }
         if (trace) System.out.println("  " + hit.filename() + " (uploaded " + hit.date() + ")\n  -> " + path);
         return new String[]{path, hit.filename() + " (ZamStats, " + hit.date() + ")"};
+    }
+
+    /** The website does not answer: the newest copy saved on this computer, with a note, or an error that says why there is none. */
+    private static String[] zsSaved(String what, String pat, SiteException why) {
+        List<MzmFiles.File> k = zsMatch(savedList(), pat);
+        if (k.isEmpty())
+            throw new IllegalStateException(zsProblem(why) + " There is no saved copy of \"" + what + "\" on this computer. Try again later, or save the workbook in "
+                    + cacheDir + " under a name that starts with zamstats_ and contains " + pat + ", or read it with MacroZM.table(\"<file>\", \"<sheet>\").", why);
+        MzmFiles.File f = k.get(0);
+        System.out.println("  NOTE: " + zsProblem(why));
+        System.out.println("        Using the copy saved on this computer: " + f.filename() + " (" + f.date() + "). ZamStats may have newer data.");
+        return new String[]{download(f.url(), false), f.filename() + " (ZamStats, saved copy, " + f.date() + ")"};
+    }
+
+    private static String zsProblem(SiteException e) {
+        return e.answered ? "The ZamStats website (www.zamstats.gov.zm) is down or under maintenance (" + e.reason + "). Your internet connection is working."
+                : "The ZamStats website (www.zamstats.gov.zm) could not be reached (" + e.reason + "). Check the internet connection; the website may also be down.";
+    }
+
+    /** ZamStats workbooks in the cache folder, newest first: by the upload month in the name, else by the date of the file. */
+    private static List<MzmFiles.File> savedList() {
+        List<MzmFiles.File> out = new ArrayList<>();
+        java.io.File[] fs = cacheDir.toFile().listFiles((d, n) -> n.toLowerCase(Locale.ROOT).startsWith("zamstats_") && n.toLowerCase(Locale.ROOT).endsWith(".xlsx"));
+        if (fs == null) return out;
+        for (java.io.File f : fs) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)zamstats_(\\d{4})_(\\d{2})_.*").matcher(f.getName());
+            String date = m.matches() ? m.group(1) + "-" + m.group(2)
+                    : java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString();
+            out.add(new MzmFiles.File(f.getName(), date, "", f.getName(), f.toPath().toUri().toString(), "xlsx", f.length(), f.lastModified(), "", "ZamStats, saved copy"));
+        }
+        out.sort(Comparator.comparing(MzmFiles.File::date).thenComparingLong(MzmFiles.File::fid).reversed());
+        return out;
     }
 
     /** The spreadsheets published by ZamStats, newest upload first. */
@@ -527,8 +568,16 @@ public final class MacroZM {
 
     /** ZamStats spreadsheets whose file name or title contain the text ("gdp", "copper" ...). */
     public static MzmFiles zsfiles(String pattern) {
-        List<MzmFiles.File> fl = zsList();
-        MzmFiles r = new MzmFiles("ZamStats spreadsheets" + (pattern.isBlank() ? "" : " matching \"" + pattern + "\""),
+        List<MzmFiles.File> fl;
+        String what = "ZamStats spreadsheets";
+        try { fl = zsList(); }
+        catch (SiteException e) {
+            fl = savedList();
+            if (fl.isEmpty()) throw new IllegalStateException(zsProblem(e) + " There are no saved copies on this computer.", e);
+            System.out.println("  NOTE: " + zsProblem(e) + " These are the copies saved on this computer.");
+            what += " saved on this computer";
+        }
+        MzmFiles r = new MzmFiles(what + (pattern.isBlank() ? "" : " matching \"" + pattern + "\""),
                 pattern.isBlank() ? fl : zsMatch(fl, pattern));
         if (verbose) r.print(Math.max(15, r.size()));
         return r;
@@ -541,7 +590,7 @@ public final class MacroZM {
         for (int page = 1; page <= 10; page++) {
             Object r;
             try { r = api(api + "&page=" + page); }
-            catch (RuntimeException e) { if (page == 1) throw e; break; }    // past the last page WordPress answers 400
+            catch (SiteException e) { if (page == 1 || e.status != 400) throw e; break; }    // past the last page WordPress answers 400
             if (!(r instanceof List<?> items)) break;
             for (Object it : items) {
                 String u = str(at(it, "source_url"));
@@ -619,6 +668,7 @@ public final class MacroZM {
 
     /** Downloads a file; force = true downloads it again even if it is in the cache. */
     public static String download(String url, boolean force) {
+        if (url.startsWith("file:")) return Path.of(URI.create(url)).toString();      // a copy that is already on this computer
         String tail;
         int u = url.indexOf("/wp-content/uploads/"), k = url.lastIndexOf("/files/");
         if (u >= 0) tail = "zamstats_" + url.substring(u + 20);           // ZamStats re-uses file names: keep year/month
@@ -632,6 +682,8 @@ public final class MacroZM {
         if (trace) System.out.println("  downloading " + url);
         else if (verbose) System.out.println("  MacroZM: downloading " + name + " ...");
         byte[] body = fetch(url, Duration.ofSeconds(180));
+        if (name.toLowerCase(Locale.ROOT).endsWith(".xlsx") && !(body.length > 1 && body[0] == 'P' && body[1] == 'K'))      // e.g. a maintenance page
+            throw new SiteException("MacroZM: " + url + " did not give an Excel workbook; the website may be under maintenance.", 200, true, "it sent a web page instead of the workbook");
         try {
             Files.createDirectories(cacheDir);
             Path tmp = Files.createTempFile(cacheDir, "dl", ".part");
@@ -656,6 +708,13 @@ public final class MacroZM {
 
     // ------------------------------------------------------------------ web access
 
+    /** A website that gives no data. answered: it was reached, so the internet connection works. */
+    private static final class SiteException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        final int status; final boolean answered; final String reason;
+        SiteException(String message, int status, boolean answered, String reason) { super(message); this.status = status; this.answered = answered; this.reason = reason; }
+    }
+
     /** GET https://www.boz.zm/jsonapi/<query> (or a full address) and decode the JSON answer. */
     static Object api(String query) {
         String url = query.startsWith("http") ? query : baseUrl + "/jsonapi/" + query;
@@ -663,7 +722,7 @@ public final class MacroZM {
         String s = new String(b, StandardCharsets.UTF_8);
         if (s.startsWith("\uFEFF")) s = s.substring(1);
         try { return Json.parse(s); }
-        catch (RuntimeException e) { throw new IllegalStateException("MacroZM: the answer of " + url + " is not JSON: " + e.getMessage()); }
+        catch (RuntimeException e) { throw new SiteException("MacroZM: the answer of " + url + " is not JSON: " + e.getMessage(), 200, true, "it sent a web page instead of data"); }
     }
 
     private static byte[] fetch(String url, Duration timeout) {
@@ -700,7 +759,9 @@ public final class MacroZM {
             if (c != null) return c;
         }
         String why = status != 0 ? "HTTP " + status : last == null ? "interrupted" : last.getMessage() != null ? last.getMessage() : last.getClass().getSimpleName();
-        throw new IllegalStateException("MacroZM: could not get " + url + " (" + why + "). Check the internet connection and try again.");
+        throw new SiteException("MacroZM: could not get " + url + " (" + why + "). " + (status != 0
+                ? "The website answered, so your internet connection is working: the page is missing or the website is down. Try again later."
+                : "Check the internet connection and try again."), status, status != 0, why);
     }
 
     private static byte[] curl(String url, Duration timeout) {
